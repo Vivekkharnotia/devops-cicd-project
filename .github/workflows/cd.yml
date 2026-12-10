@@ -1,8 +1,9 @@
 name: CD - Deploy to EC2
 
+# The original EC2 server has been retired, so deploys now run only when started by hand
+# (Actions → CD - Deploy to EC2 → Run workflow) after pointing the secrets at a new server.
 on:
-  push:
-    branches: ["main"]
+  workflow_dispatch:
 
 jobs:
   deploy:
