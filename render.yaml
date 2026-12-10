@@ -1,0 +1,15 @@
+# Render Blueprint: one free Docker web service. Deploys are triggered by the CI/CD workflow
+# (deploy hook) only after lint, tests, the container smoke test and the image scan pass.
+services:
+  - type: web
+    name: snippet-api-vivek
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: SEED_SAMPLES
+        value: "1"
