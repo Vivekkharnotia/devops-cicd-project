@@ -1,10 +1,10 @@
-# Snippet API: a cloud-native Flask service with CI/CD to AWS EC2
+# Snippet API: Flask service with a gated CI/CD pipeline to Render
 
-A small REST API for saving code snippets and finding them by tag, packaged with Docker and deployed to **AWS EC2** through GitHub Actions CI/CD.
+A REST API for saving code snippets and finding them by tag or text. Every push to `main` goes through lint, tests, an image build, a container smoke test and a vulnerability scan. Only then is it deployed, and the pipeline checks that the live site is serving the new commit.
 
-> **Status:** CI still builds the Docker image on every push. The original EC2 demo server has been retired, so the CD workflow now runs manually (**Actions → CD - Deploy to EC2 → Run workflow**) once its secrets point at a new server.
+**Live:** [snippet-api-vivek.onrender.com](https://snippet-api-vivek.onrender.com) · [`/health`](https://snippet-api-vivek.onrender.com/health) shows the deployed commit. It runs on Render's free tier, so the first request after 15 idle minutes takes about 50 s to wake the service.
 
-![CI](https://github.com/Vivekkharnotia/devops-cicd-project/actions/workflows/ci.yml/badge.svg)
+![CI/CD](https://github.com/Vivekkharnotia/devops-cicd-project/actions/workflows/ci-cd.yml/badge.svg)
 
 ---
 
@@ -12,92 +12,67 @@ A small REST API for saving code snippets and finding them by tag, packaged with
 
 ```mermaid
 flowchart LR
-    Dev[git push to main] --> GH[(GitHub)]
-    GH --> CI[CI workflow<br/>checkout → Buildx →<br/>docker build snippet-api]
-    GH --> CD[CD workflow<br/>appleboy/ssh-action]
-    CD -->|SSH with key from<br/>GitHub Secrets| EC2[AWS EC2]
-    EC2 --> DS[deploy.sh<br/>pull · rebuild · restart container]
-    DS --> Live[Snippet API live<br/>:5000]
+    P[push / PR to main] --> T[Lint + test<br/>ruff · pytest<br/>coverage ≥ 90%]
+    T --> B[Build image<br/>Buildx + layer cache]
+    B --> S[Smoke-test container<br/>health · create · search ·<br/>400 on bad input · non-root]
+    S --> V[Trivy scan<br/>fail on HIGH/CRITICAL]
+    V -->|main only| R[Push to GHCR<br/>:sha and :latest]
+    R --> D[Render deploy hook]
+    D --> W[Wait until /health<br/>reports this commit]
+    W --> L[Live smoke test]
 ```
 
-- **CI** (`.github/workflows/ci.yml`) builds the Docker image on every push, so a broken build is caught straight away.
-- **CD** (`.github/workflows/cd.yml`) connects to the EC2 instance over SSH and runs `deploy.sh` there. It runs manually now that the demo server is retired.
-- **Credentials** (`EC2_HOST`, `EC2_USER`, `EC2_KEY`) live only in **GitHub Secrets**. Nothing sensitive is in the repo.
+| Stage | What it proves | Where |
+|---|---|---|
+| Lint and test | Code style plus 19 tests (validation, CRUD, search, persistence across restarts). Fails under 90% coverage; currently 98%. | `test` job |
+| Build | The Dockerfile builds; layers are cached between runs. | `image` job |
+| Container smoke test | The real image starts, serves `/health` with the right commit, creates and finds a snippet, rejects bad input with 400, and runs as a non-root user. | `image` job |
+| Vulnerability scan | No fixable HIGH or CRITICAL CVEs in the image. The first scan found 9 in the Python base image (glibc, OpenSSL, zstd); the Dockerfile now applies Debian security updates. | `image` job |
+| Publish | Image pushed to `ghcr.io/vivekkharnotia/snippet-api` tagged with the commit SHA. | `image` job |
+| Deploy | Calls Render's deploy hook, then polls `/health` until it reports this commit, then runs a live smoke test. A deploy that never goes live fails the pipeline. | `deploy` job |
 
-![A real CI run: every build step passed](docs/ci-run.png)
+Pull requests run everything except publish and deploy. The deploy hook URL lives only in GitHub Secrets (`RENDER_DEPLOY_HOOK`), and Render's own auto-deploy is off ([`render.yaml`](render.yaml)), so nothing reaches production without passing CI.
 
 ## API
 
 | Method | Endpoint | What it does |
 |---|---|---|
-| `GET` | `/health` | Liveness check, returns `OK - Deployed` |
-| `POST` | `/snippet` | Save a snippet `{id, title, code, tags[]}` |
-| `GET` | `/snippet/<id>` | Fetch one snippet (404 if missing) |
-| `GET` | `/tag/<tag>` | All snippets with that tag (404 if none) |
+| `GET` | `/health` | Liveness, deployed version, uptime |
+| `GET` | `/snippets` | List; filter with `?tag=python`, search with `?q=docker`, `?limit=` (max 100) |
+| `POST` | `/snippets` | Create `{title, code, language?, tags?}` → `201` with `Location` |
+| `GET` | `/snippets/<id>` | One snippet, or `404` |
+| `PATCH` | `/snippets/<id>` | Update any field; `tags` replaces the set |
+| `DELETE` | `/snippets/<id>` | Delete → `204` |
+| `GET` | `/tags` | Tag counts |
 
-Tags are indexed in a **hash map** (`tag → [snippet ids]`), so a tag lookup is O(1) to find the bucket and then linear in the number of matches, instead of scanning every snippet.
-
-### Example session
-
-These are real responses from running `app.py`:
+Input is validated: required fields, types, length limits, and at most 10 tags. Tags are lower-cased and de-duplicated. Errors are JSON (`{"error": "..."}`) with `400`, `404` or `405`.
 
 ```console
-$ curl -X POST localhost:5000/snippet -H "Content-Type: application/json" \
-    -d '{"id":1,"title":"Binary search","code":"def bs(a,x): ...","tags":["python","dsa"]}'
-{"message":"Snippet added"}
+$ curl -X POST https://snippet-api-vivek.onrender.com/snippets -H "Content-Type: application/json" \
+    -d '{"title":"Hello","code":"print(1)","tags":["python"]}'
+{"id":4,"title":"Hello","language":"","tags":["python"],"code":"print(1)","created_at":"..."}
 
-$ curl localhost:5000/snippet/1
-{"code":"def bs(a,x): ...","id":1,"tags":["python","dsa"],"title":"Binary search"}
-
-$ curl localhost:5000/tag/python
-[{"code":"def bs(a,x): ...","id":1,"tags":["python","dsa"],"title":"Binary search"}]
-
-$ curl localhost:5000/tag/rust
-{"message":"No snippets"}          # HTTP 404
-
-$ curl localhost:5000/health
-OK - Deployed
+$ curl "https://snippet-api-vivek.onrender.com/snippets?tag=python"
+$ curl -X POST https://snippet-api-vivek.onrender.com/snippets -d 'nope'
+{"error":"Body must be a JSON object"}     # HTTP 400
 ```
 
-## Run it
+## Design notes
 
-**With Docker:**
+- **Storage:** SQLite, with tags in their own table (`snippet_tags`) and an index on `tag`. A tag filter is an indexed join instead of a scan over every snippet, and data survives process restarts. On Render's free tier the disk is ephemeral, so data resets on each deploy and three sample snippets are seeded. Mounting a volume at `/data` makes it permanent.
+- **Image:** `python:3.12-slim` with security updates, dependencies installed before the code is copied (better layer caching), a non-root user (`uid 10001`), a `HEALTHCHECK`, and gunicorn with 2 workers. `.dockerignore` keeps tests and git history out.
+- **Versioning:** CI bakes the commit into the image (`APP_VERSION`); on Render, `/health` reports `RENDER_GIT_COMMIT`. That is what lets the pipeline verify which commit is actually live.
+
+## Run locally
 
 ```bash
-docker build -t snippet-api .
-docker run -p 5000:5000 snippet-api
+pip install -r requirements-dev.txt
+ruff check . && pytest              # lint + tests with coverage
+docker build -t snippet-api . && docker run -p 5000:5000 snippet-api
+# or without Docker:
+cd app && gunicorn 'app:create_app()' --bind 0.0.0.0:5000
 ```
 
-**Without Docker:**
+## History
 
-```bash
-pip install -r app/requirements.txt
-python app/app.py
-```
-
-## Deploy your own copy
-
-1. Launch an EC2 instance with Docker installed, and open port 5000 in its security group.
-2. Clone this repo on the instance as `~/devops-cicd-project` and add a `deploy.sh` there that pulls, rebuilds and restarts the container.
-3. In the repo's **Settings → Secrets and variables → Actions**, add `EC2_HOST`, `EC2_USER` and `EC2_KEY` (your private key).
-4. Run the **CD - Deploy to EC2** workflow from the Actions tab. To deploy on every push again, change its trigger back to `push: branches: ["main"]`.
-
-## Project structure
-
-```text
-app/app.py              # Flask API with hash-map tag index
-app/requirements.txt
-Dockerfile              # python:3.10-slim, exposes 5000
-.github/workflows/ci.yml  # build image on push
-.github/workflows/cd.yml  # SSH deploy to EC2 on push
-```
-
-## Next steps
-
-- Persist snippets in SQLite or DynamoDB (they currently live in memory and reset on restart)
-- Add input validation and tests, and run them in CI
-- Push images to a registry (ECR or GHCR) and deploy by image tag
-
----
-
-**Author:** [Vivek Kharnotia](https://vivekkharnotia.github.io)
+The first version deployed to AWS EC2 over SSH (`appleboy/ssh-action`) and stored snippets in memory. That server was retired, and the project was rebuilt with persistent storage, tests, a hardened image and the gated pipeline above.
