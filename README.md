@@ -3,7 +3,6 @@
 A small REST API for saving code snippets and finding them by tag, packaged with Docker and **deployed automatically to AWS EC2 on every push to `main`** through GitHub Actions. No manual deploys.
 
 ![CI](https://github.com/Vivekkharnotia/devops-cicd-project/actions/workflows/ci.yml/badge.svg)
-![CD](https://github.com/Vivekkharnotia/devops-cicd-project/actions/workflows/cd.yml/badge.svg)
 
 ---
 
@@ -22,6 +21,8 @@ flowchart LR
 - **CI** (`.github/workflows/ci.yml`) builds the Docker image on every push, so a broken build is caught straight away.
 - **CD** (`.github/workflows/cd.yml`) connects to the EC2 instance over SSH and runs `deploy.sh` there.
 - **Credentials** (`EC2_HOST`, `EC2_USER`, `EC2_KEY`) live only in **GitHub Secrets**. Nothing sensitive is in the repo.
+
+![A real CI run: every build step passed](docs/ci-run.png)
 
 ## API
 
