@@ -216,7 +216,7 @@ def create_app(db_path: str | None = None, seed: bool | None = None) -> Flask:
 HOME = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Snippet API</title><style>
 body{margin:0;background:#0b0b0d;color:#ecebe7;font:15px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-main{max-width:760px;margin:0 auto;padding:48px 20px}h1{font-size:28px;margin:0 0 4px}a{color:#ff6a3d}
+main{max-width:760px;margin:0 auto;padding:48px 20px}h1{font-size:28px;margin:0 0 4px}a{color:#19c3e6}
 .m{color:#8d8b86}table{border-collapse:collapse;width:100%;margin:18px 0}td{padding:7px 10px;border-top:1px solid #222}
 td:first-child{color:#3ee08f;width:70px}pre{background:#141417;border:1px solid #222;padding:14px;overflow:auto;border-radius:8px}
 </style></head><body><main>
