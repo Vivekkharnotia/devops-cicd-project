@@ -6,8 +6,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=5000 \
     DATA_DIR=/data
 
-# apply Debian security updates on top of the base image (Trivy gates HIGH/CRITICAL in CI)
-RUN apt-get update \
+# apply Debian security updates on top of the base image (Trivy gates HIGH/CRITICAL in CI).
+# CI passes today's date so this layer is rebuilt daily instead of being reused from the build cache.
+ARG SECURITY_REFRESH=manual
+RUN echo "security updates: ${SECURITY_REFRESH}" \
+ && apt-get update \
  && apt-get upgrade -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 

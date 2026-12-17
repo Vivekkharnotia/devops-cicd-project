@@ -43,13 +43,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
 
+      - name: Date for the security-update layer
+        id: day
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       - name: Build image
         uses: docker/build-push-action@v6
         with:
           context: .
           load: true
           tags: snippet-api:ci
-          build-args: APP_VERSION=${{ github.sha }}
+          build-args: |
+            APP_VERSION=${{ github.sha }}
+            SECURITY_REFRESH=${{ steps.day.outputs.date }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
